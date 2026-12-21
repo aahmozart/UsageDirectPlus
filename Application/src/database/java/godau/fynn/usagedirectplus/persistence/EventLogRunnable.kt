@@ -20,7 +20,7 @@ import java.time.ZoneId
 
 class EventLogRunnable(private val context: Context) : Runnable {
 
-    override fun run() {
+    override fun run() = synchronized(collectionLock) {
         val sharedPreferences = context.getSharedPreferences(DATABASE_NAME, Context.MODE_PRIVATE)
         val since = sharedPreferences.getLong("lastWrite", 0)
 
@@ -120,7 +120,7 @@ class EventLogRunnable(private val context: Context) : Runnable {
      */
     private fun schedule() {
         val scheduler = context.getSystemService(Context.JOB_SCHEDULER_SERVICE) as JobScheduler
-        val scheduled = scheduler.allPendingJobs.size > 0
+        val scheduled = scheduler.getPendingJob(EventLogService.JOB_ID) != null
 
         if (!scheduled) {
             // Schedule job
@@ -143,6 +143,8 @@ class EventLogRunnable(private val context: Context) : Runnable {
     }
 
     companion object {
+        private val collectionLock = Any()
+
         /**
          * Converts a list of ComponentForegroundStats into UsageInterval entities.
          */
