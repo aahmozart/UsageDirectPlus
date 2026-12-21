@@ -6,10 +6,8 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.documentfile.provider.DocumentFile
 import godau.fynn.usagedirectplus.R
-import java.io.FileInputStream
-import java.io.FileOutputStream
+import java.io.File
 import java.io.IOException
-import java.io.OutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -33,24 +31,10 @@ object Export {
     @JvmStatic
     @Throws(IOException::class)
     fun exportHistoryDatabase(saveToData: Intent, context: Context) {
-        val uri = saveToData.data
-
-        val parcelFileDescriptor = context.contentResolver
-            .openFileDescriptor(uri!!, "w")
-        val outputStream = FileOutputStream(parcelFileDescriptor!!.fileDescriptor)
-
-        val databaseFile = context.getDatabasePath(HistoryDatabase.DATABASE_NAME)
-        val inputStream = FileInputStream(databaseFile)
-
-        val buffer = ByteArray(1024)
-        var len = inputStream.read(buffer)
-        while (len != -1) {
-            outputStream.write(buffer, 0, len)
-            len = inputStream.read(buffer)
+        val uri = saveToData.data ?: throw IOException("No export destination")
+        withSnapshot(context) { snapshot ->
+            writeSnapshot(context, snapshot, uri, "wt", compress = false)
         }
-
-        inputStream.close()
-        outputStream.close()
 
         Toast.makeText(context, R.string.export_okay, Toast.LENGTH_SHORT).show()
     }
@@ -63,31 +47,40 @@ object Export {
         val filename = "usageDirectPlus-$timestamp.$ext"
         val mimeType = if (compress) MIME_TYPE_GZ else MIME_TYPE
 
-        val outputFile = directory.createFile(mimeType, filename)
-            ?: throw IOException("Could not create output file")
+        return withSnapshot(context) { snapshot ->
+            val outputFile = directory.createFile(mimeType, filename)
+                ?: throw IOException("Could not create output file")
+            try {
+                writeSnapshot(context, snapshot, outputFile.uri, "w", compress)
+                ExportResult(filename, outputFile.uri, mimeType)
+            } catch (e: IOException) {
+                outputFile.delete()
+                throw e
+            }
+        }
+    }
 
-        val databaseFile = context.getDatabasePath(HistoryDatabase.DATABASE_NAME)
+    @Synchronized
+    internal fun <T> withSnapshot(context: Context, action: (File) -> T): T {
+        val snapshot = DatabaseSnapshot.create(context)
+        try {
+            return action(snapshot)
+        } finally {
+            snapshot.delete()
+        }
+    }
 
-        FileInputStream(databaseFile).use { inputStream ->
-            context.contentResolver.openOutputStream(outputFile.uri, "w").use { rawOutputStream ->
-                if (rawOutputStream == null) {
-                    throw IOException("Could not open output stream")
-                }
-
-                val outputStream: OutputStream = if (compress) GZIPOutputStream(rawOutputStream) else rawOutputStream
-
-                val buffer = ByteArray(4096)
-                var len: Int
-                while (inputStream.read(buffer).also { len = it } != -1) {
-                    outputStream.write(buffer, 0, len)
-                }
-                outputStream.flush()
-                if (outputStream is GZIPOutputStream) {
-                    outputStream.finish()
+    internal fun writeSnapshot(context: Context, snapshot: File, uri: Uri, mode: String, compress: Boolean) {
+        snapshot.inputStream().use { inputStream ->
+            val rawOutputStream = context.contentResolver.openOutputStream(uri, mode)
+                ?: throw IOException("Could not open output stream")
+            rawOutputStream.use { raw ->
+                if (compress) {
+                    GZIPOutputStream(raw).use { inputStream.copyTo(it) }
+                } else {
+                    inputStream.copyTo(raw)
                 }
             }
         }
-
-        return ExportResult(filename, outputFile.uri, mimeType)
     }
 }

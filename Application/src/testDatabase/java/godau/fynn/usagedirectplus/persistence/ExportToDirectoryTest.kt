@@ -7,8 +7,8 @@ import androidx.documentfile.provider.DocumentFile
 import com.google.common.truth.Truth.assertThat
 import io.mockk.every
 import io.mockk.mockk
-import io.mockk.mockkStatic
-import io.mockk.unmockkStatic
+import io.mockk.mockkObject
+import io.mockk.unmockkObject
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -25,12 +25,16 @@ class ExportToDirectoryTest {
     fun setUp() {
         tempDbFile = File.createTempFile("test-db", ".sqlite3")
         tempDbFile.writeBytes(dbContent)
+        mockkObject(DatabaseSnapshot)
+        every { DatabaseSnapshot.create(any()) } answers {
+            tempDbFile.copyTo(File.createTempFile("test-snapshot", ".sqlite3"), overwrite = true)
+        }
     }
 
     @AfterEach
     fun tearDown() {
         tempDbFile.delete()
-        try { unmockkStatic(DocumentFile::class) } catch (_: Exception) {}
+        unmockkObject(DatabaseSnapshot)
     }
 
     @Test

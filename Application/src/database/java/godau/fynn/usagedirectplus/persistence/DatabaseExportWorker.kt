@@ -9,14 +9,11 @@ import androidx.work.PeriodicWorkRequest
 import androidx.work.WorkManager
 import androidx.work.Worker
 import androidx.work.WorkerParameters
-import java.io.FileInputStream
 import java.io.IOException
-import java.io.OutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.TimeUnit
-import java.util.zip.GZIPOutputStream
 
 class DatabaseExportWorker(context: Context, params: WorkerParameters) : Worker(context, params) {
 
@@ -39,51 +36,25 @@ class DatabaseExportWorker(context: Context, params: WorkerParameters) : Worker(
 
         val useFixedFilename = prefs.getBoolean(PREF_EXPORT_FIXED_FILENAME, false)
         val compress = prefs.getBoolean(PREF_EXPORT_COMPRESS, false)
-        val outputFile = resolveOutputFile(directory, useFixedFilename, compress)
-        if (outputFile == null) {
-            Log.e(TAG, "Could not create output file")
-            return Result.failure()
-        }
-
-        val databaseFile = context.getDatabasePath(HistoryDatabase.DATABASE_NAME)
-        if (!databaseFile.exists()) {
-            Log.e(TAG, "Database file does not exist")
-            return Result.failure()
-        }
-
         try {
-            FileInputStream(databaseFile).use { inputStream ->
+            return Export.withSnapshot(context) { snapshot ->
+                val outputFile = resolveOutputFile(directory, useFixedFilename, compress)
+                    ?: throw IOException("Could not create output file")
                 val openMode = if (useFixedFilename && outputFile.length() > 0) "wt" else "w"
-                context.contentResolver.openOutputStream(outputFile.uri, openMode).use { rawOutputStream ->
-                    if (rawOutputStream == null) {
-                        Log.e(TAG, "Could not open output stream")
-                        return Result.failure()
-                    }
-
-                    val outputStream: OutputStream = if (compress) GZIPOutputStream(rawOutputStream) else rawOutputStream
-
-                    val buffer = ByteArray(4096)
-                    var len: Int
-                    while (inputStream.read(buffer).also { len = it } != -1) {
-                        outputStream.write(buffer, 0, len)
-                    }
-                    outputStream.flush()
-                    if (outputStream is GZIPOutputStream) {
-                        outputStream.finish()
-                    }
-
-                    Log.i(TAG, "Database exported to ${outputFile.name}")
-
-                    val removeOld = prefs.getBoolean(PREF_EXPORT_REMOVE_OLD, false)
-                    if (removeOld && !useFixedFilename) {
-                        val deleted = removeOldExports(directory, outputFile)
-                        if (deleted > 0) {
-                            Log.i(TAG, "Removed $deleted old export(s)")
-                        }
-                    }
-
-                    return Result.success()
+                try {
+                    Export.writeSnapshot(context, snapshot, outputFile.uri, openMode, compress)
+                } catch (e: IOException) {
+                    if (!useFixedFilename) outputFile.delete()
+                    throw e
                 }
+
+                Log.i(TAG, "Database exported to ${outputFile.name}")
+                val removeOld = prefs.getBoolean(PREF_EXPORT_REMOVE_OLD, false)
+                if (removeOld && !useFixedFilename) {
+                    val deleted = removeOldExports(directory, outputFile)
+                    if (deleted > 0) Log.i(TAG, "Removed $deleted old export(s)")
+                }
+                Result.success()
             }
         } catch (e: IOException) {
             Log.e(TAG, "Export failed", e)
